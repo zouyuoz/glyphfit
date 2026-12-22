@@ -1,0 +1,33 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Glyphfit · 40 張盲測</title>
+<style>
+body{margin:auto;max-width:1100px;padding:24px;background:#f3f6fa;color:#152c48;font:16px system-ui}h1{font-size:26px}p{line-height:1.65}button,input{font:inherit;padding:8px;border:1px solid #c5d2e2;background:white;color:inherit;border-radius:6px}button{cursor:pointer}button:hover{border-color:#026cdf}nav{position:sticky;top:0;background:#f3f6fa;padding:10px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}article{background:white;padding:14px;text-align:center;border-radius:10px}small{display:block;color:#52637b}img{display:block;margin:12px auto;cursor:zoom-in;image-rendering:pixelated}input{width:72px;font:18px monospace;text-align:center}b{color:#bd2922}div{line-height:1.8}code{font:bold 19px monospace}dialog{border:0;border-radius:12px}dialog img{width:min(480px,78vw);cursor:zoom-out}dialog::backdrop{background:#0e233acc}
+</style>
+<h1>四字母盲測 · 40 張錯例</h1><p>先輸入你讀到的字母，再按 Enter 或「揭曉」。點圖可放大。揭曉後，第一張是原圖，第二張標出錯字的筆畫，黃色為獨有部分，紅色為與其他字母重疊的部分。輸入只留在這個分頁。</p>
+<nav><button id="show">全部揭曉</button><button id="hide">隱藏答案</button><span id="score"></span></nav>
+<main></main><dialog><img alt="放大圖"><center>點擊關閉</center></dialog>
+<script>
+const data=CARDS_JSON;
+const main=document.querySelector('main'),dialog=document.querySelector('dialog');
+function summary(){
+ let n=0,ok=0;
+ main.querySelectorAll('article').forEach((card,i)=>{
+ const guess=card.querySelector('input').value.toLowerCase();
+ if(!card.querySelector('div').hidden && /^[a-z]{4}$/.test(guess)){n++;ok+=Number(guess===data[i].w)}
+ });
+ document.querySelector('#score').textContent='已揭曉且有作答的圖片中，答對 '+ok+' / '+n+' 張';
+}
+data.forEach((r,i)=>{
+ const card=document.createElement('article');
+ const mark=s=>s.slice(0,r.j)+'<b>'+s[r.j]+'</b>'+s.slice(r.j+1);
+ card.innerHTML='<small>#'+String(i+1).padStart(2,'0')+' · '+r.i+'</small><img alt="測試圖片" src="'+r.img+'"><input aria-label="作答" maxlength="4" autocomplete="off" spellcheck="false" placeholder="abcd"> <button>揭曉</button><div hidden>正解 <code>'+mark(r.w)+'</code><br>預測 <code>'+mark(r.p)+'</code><img alt="重疊區" src="'+r.mask+'"><small>錯字重疊 '+r.pct+'%</small></div>';
+ main.append(card);
+ const ans=card.querySelector('div'),btn=card.querySelector('button'),input=card.querySelector('input');
+ card.reveal=on=>{ans.hidden=!on;btn.textContent=on?'隱藏':'揭曉';input.readOnly=on};
+ btn.onclick=()=>{card.reveal(ans.hidden);summary()};
+ input.onkeydown=e=>{if(e.key==='Enter'){card.reveal(true);summary()}};
+ card.querySelectorAll('img').forEach(im=>im.onclick=()=>{dialog.querySelector('img').src=im.src;dialog.showModal()});
+});
+dialog.onclick=()=>dialog.close();
+for(const id of ['show','hide'])document.getElementById(id).onclick=()=>{for(const card of main.children)card.reveal(id==='show');summary()};
+summary();
+</script></html>

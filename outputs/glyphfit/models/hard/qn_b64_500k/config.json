@@ -1,0 +1,25 @@
+{
+  "out": "outputs/glyphfit/models/hard/qn_b64_500k",
+  "distill": true,
+  "fast": true,
+  "device": "cuda",
+  "steps": 500000,
+  "batch": 64,
+  "workers": 8,
+  "seed": 1223,
+  "online_every": 2000,
+  "lr": 0.005,
+  "alpha": 0.5,
+  "temperature": 3.0,
+  "hard_rate": 0.25,
+  "warmup": 1000,
+  "model": "query-nano",
+  "mix": {
+    "normal": 48,
+    "overlap": 5,
+    "il_j": 3,
+    "angle": 3,
+    "size": 2,
+    "other": 3
+  }
+}

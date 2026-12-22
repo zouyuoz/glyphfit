@@ -1,0 +1,25 @@
+{
+  "out": "outputs/glyphfit/models/hard/query40_f50k",
+  "distill": true,
+  "fast": true,
+  "device": "cuda",
+  "steps": 50000,
+  "batch": 512,
+  "workers": 8,
+  "seed": 42,
+  "online_every": 2000,
+  "lr": 0.001,
+  "alpha": 0.5,
+  "temperature": 3.0,
+  "hard_rate": 0.25,
+  "warmup": 2000,
+  "model": "query-40",
+  "mix": {
+    "normal": 384,
+    "overlap": 41,
+    "il_j": 26,
+    "angle": 20,
+    "size": 15,
+    "other": 26
+  }
+}

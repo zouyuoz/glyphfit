@@ -1,0 +1,6 @@
+{
+  "images": 10000000,
+  "unique_words": 45691,
+  "min_per_word": 158,
+  "max_per_word": 291
+}

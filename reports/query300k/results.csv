@@ -1,0 +1,6 @@
+model,errors,exact,char_errors,bytes,best_step,first_perfect,perfect,late_perfect,unique_errors
+query-xs,1,0.999999,1,486236,300000,136000,48,22,1
+query-56,4,0.999996,4,379610,300000,118000,68,25,2
+query-xxs,21,0.999979,21,255912,176000,176000,1,0,14
+query-40,9,0.999991,9,208246,300000,178000,38,24,5
+query-nano,13,0.999987,13,141552,300000,170000,19,12,7

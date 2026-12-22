@@ -1,0 +1,23 @@
+{
+  "step": 178000,
+  "lr": 0.00010150921121218654,
+  "loss": 9.6790e-04,
+  "ce": 0.0000e+00,
+  "kd": 1.9358e-03,
+  "seconds": 3554.14,
+  "samples": 96000,
+  "errors": 0,
+  "char_errors": 0,
+  "exact": 1.0,
+  "char_accuracy": 1.0,
+  "hard_samples": 32000,
+  "hard_errors": 9,
+  "hard_char_errors": 9,
+  "hard_exact": 0.99971875,
+  "hard_char_accuracy": 0.9999296875,
+  "overlap_errors": 5,
+  "il_j_errors": 4,
+  "angle_errors": 0,
+  "size_errors": 0,
+  "other_errors": 0
+}

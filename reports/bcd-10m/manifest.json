@@ -1,0 +1,12 @@
+{
+  "seed": 816320475,
+  "images": 10000000,
+  "words": 45691,
+  "ort": "1.23.1",
+  "batch": 32,
+  "sha256": {
+    "B": "55de5c46167d3dfe6bcfed71712411894378b60f096d03fbc0e6ca3dbbc628f9",
+    "C": "817d7af0e7f94bda5dcf8d65f33e627132fb2a829b91d73100eda120d88782a5",
+    "D": "68e6d4294e78d705b72eeb74ad712f60ef5bf8d5ab8065f2edfd6858c35f6f76"
+  }
+}

@@ -1,0 +1,206 @@
+"""Experiment F: train Query-40 with fresh regular and conditional samples."""
+import argparse
+from hard_log import HardLog
+from rolling_metrics import RollingCounts
+import json
+import math
+from pathlib import Path
+import subprocess
+import time
+
+import torch
+from torch.nn import functional as F
+from torch.utils.data import DataLoader
+from generate import ROOT
+from hard_samples import HardSamples, F2Samples, KINDS
+from tiny_models import build
+from train_ocr import net
+from train_tiny import student_input, export, atomic_save
+from training_log import metrics_json
+
+
+def arguments(f2=False):
+    cli = argparse.ArgumentParser(description="F2 Query training" if f2 else __doc__)
+    cli.add_argument('--out', type=Path, required=True)
+    for flag in ('resume', 'distill', 'fast'):
+        cli.add_argument('--'+flag, action='store_true')
+    cli.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
+    for key, default in dict(steps=50000, batch=512, workers=8, seed=42, online_every=2000,
+                             lr=.001, alpha=.5, temperature=3., hard_rate=.25).items():
+        cli.add_argument('--'+key.replace('_','-'), type=type(default), default=default)
+    cli.add_argument('--warmup', type=int)
+    if f2:
+        cli.add_argument('--model', choices=('xs','xx','nano','56','40'), default='nano',
+                         help='Query size (xx selects query-xxs)')
+        cli.set_defaults(steps=500000, batch=64, lr=.005)
+    a = cli.parse_args()
+    if f2:
+        if a.batch != 64 or a.hard_rate != .25:
+            cli.error('F2 requires --batch 64 and --hard-rate 0.25')
+        if a.warmup is None:
+            a.warmup = min(1000, a.steps//10)
+        a.model = 'query-' + ('xxs' if a.model == 'xx' else a.model)
+    if a.warmup is None:
+        a.warmup = min(2000, a.steps//10)
+    if (min(a.steps,a.batch,a.online_every)<1 or a.workers<0 or not 0<=a.warmup<a.steps
+            or not 0<a.lr<math.inf or not 0<a.temperature<math.inf
+            or not 0<=a.alpha<=1 or not 0<a.hard_rate<1):
+        cli.error('Invalid training options')
+    if a.fast and not (a.device.startswith('cuda') and torch.cuda.is_available()
+                       and torch.cuda.is_bf16_supported()):
+        cli.error('--fast requires BF16 CUDA')
+    return a
+
+
+def main(f2=False):
+    a = arguments(f2)
+    experiment = 'F2' if f2 else 'F'
+    model_name = a.model if f2 else 'query-nano'
+    kinds = F2Samples.kinds if f2 else KINDS
+    torch.set_num_threads(2)
+    torch.manual_seed(a.seed)
+    data = (F2Samples if f2 else HardSamples)(a)
+    normal = data.counts[0]
+    config = dict(vars(a), out=str(a.out), model=model_name, mix=dict(zip(kinds,data.counts)))
+    config.pop('resume')
+    folder = a.out
+    path = folder/'checkpoint.pt'
+    if a.resume:
+        state = torch.load(path, map_location='cpu', weights_only=True)
+        if state['config'] != config:
+            raise ValueError('Resume with identical training arguments')
+    else:
+        folder.mkdir(parents=True)
+        state = dict(config=config, step=0, seconds=0., best=None, history=[])
+    (folder/'config.json').write_text(json.dumps(config,indent=2))
+    fmt = torch.channels_last if a.fast else torch.contiguous_format
+    model = build(model_name).to(device=a.device, memory_format=fmt)
+    opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4,
+                            fused=True if a.fast else None)
+    if a.resume:
+        model.load_state_dict(state['weights'])
+        opt.load_state_dict(state['optimizer'])
+        atomic_save(state['best_weights'],folder/'best.pt')
+        (folder/'best.json').write_text(metrics_json(state['best'],pretty=True))
+    teacher = None
+    if a.distill:
+        teacher = net('small')
+        teacher.load_state_dict(torch.load(ROOT/'models/small_exp1220_0321/best.pt',
+                                           map_location='cpu', weights_only=True))
+        teacher.eval().requires_grad_(False).to(device=a.device,memory_format=fmt)
+    batches = DataLoader(data, batch_size=a.batch, num_workers=a.workers,
+                         sampler=range(state['step']*a.batch,len(data)),
+                         pin_memory=a.device.startswith('cuda'))
+    hard_log = HardLog(folder, a.seed, data.words, resume_bytes=state.get('hard_bytes'),
+                       window=a.online_every, gate=state.get('hard_gate'))
+
+    def source(index, slot):
+        kind = data.schedule[slot]
+        params = None if kind == 'normal' else data.params(index, kind)[:3]
+        return index, kind, params
+
+    log = folder/'progress.jsonl'
+    log.write_text(''.join(metrics_json(r)+'\n' for r in state['history']))
+    start = time.monotonic()-state['seconds']
+    # Per-slot totals remain on the GPU until a reporting step.
+    counts = torch.zeros((2,a.batch),dtype=torch.long,device=a.device)
+    window = 0
+    print(experiment, model_name,a.device,'after step',state['step'],flush=True)
+    print('Batch',config['mix'],flush=True)
+    rolling = RollingCounts(a.online_every, 2, state.get('rolling'), a.device)
+    print(f'Accuracy and errors: rolling {a.online_every} steps', flush=True)
+    for step,(gray,y,*red) in enumerate(batches,state['step']+1):
+        phase = (step-a.warmup-1)/max(1,a.steps-a.warmup-1)
+        lr = a.lr*(step/a.warmup if step<=a.warmup else .51+.49*math.cos(math.pi*phase))
+        opt.param_groups[0]['lr'] = lr
+        opt.zero_grad(set_to_none=True)
+        x = student_input(gray.to(a.device,non_blocking=True))
+        y = y.to(a.device,non_blocking=True)
+        with torch.autocast('cuda',dtype=torch.bfloat16,enabled=a.fast):
+            logits = model(x).float()
+            if teacher is not None:
+                with torch.no_grad():
+                    ref = teacher((red[0].to(a.device,non_blocking=True).float()-2)/253).float()
+        ce = F.cross_entropy(logits.flatten(0,1),y.flatten())
+        loss,kd = ce,None
+        if teacher is not None:
+            t = a.temperature
+            kd = F.kl_div((logits/t).log_softmax(-1),(ref/t).softmax(-1),
+                          reduction='sum')*(t*t/y.numel())
+            loss = (1-a.alpha)*ce+a.alpha*kd
+        wrong = logits.detach().argmax(-1)!=y
+        misses = wrong.any(1)
+        rolling.add(torch.stack((misses[:normal].sum(), misses[normal:].sum())))
+        counts[0] += misses
+        counts[1] += wrong.sum(1)
+        window += 1
+        hard_log.record(step, logits, y, source=source, normal=slice(normal))
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(),5.,error_if_nonfinite=True)
+        opt.step()
+        report = step%a.online_every==0 or step==a.steps
+        if not (report or step==1 or step%100==0):
+            continue
+        image,char = counts.cpu().numpy()
+        row = dict(step=step,lr=lr,loss=loss.item(),ce=ce.item(),
+                   kd=kd.item() if kd is not None else None,
+                   seconds=round(time.monotonic()-start,2))
+        for prefix,sl in [('',slice(None,normal)),('hard_',slice(normal,None))]:
+            n = window*len(image[sl])
+            errors,chars = int(image[sl].sum()),int(char[sl].sum())
+            for key,value in dict(samples=n,errors=errors,char_errors=chars,
+                                  exact=1-errors/n,char_accuracy=1-chars/(4*n)).items():
+                row[prefix+key] = value
+        if step==1 or step%1800==0:
+            print('    Step    Normal      Hard   Err HardErr       Loss       LR',flush=True)
+        err, hard_err = rolling.totals()
+        span = min(rolling.seen, a.online_every)
+        exact = 1-err/(span*normal)
+        hard_exact = 1-hard_err/(span*(a.batch-normal))
+        print(f"{experiment} {step:6} {exact:9.4%} {hard_exact:9.4%} "
+              f"{err:5} {hard_err:7} {row['loss']:.4e} {lr:.2e}",flush=True)
+        if not report:
+            continue
+        off = normal
+        for kind,n in zip(kinds[1:],data.counts[1:]):
+            row[kind+'_errors'] = int(image[off:off+n].sum())
+            off += n
+        if state['best'] is None or (window==a.online_every and row['exact']>=state['best']['exact']):
+            state['best'] = row
+            state['best_weights'] = {k:v.detach().cpu().clone() for k,v in model.state_dict().items()}
+            atomic_save(state['best_weights'],folder/'best.pt')
+            (folder/'best.json').write_text(metrics_json(row,pretty=True))
+        state['history'].append(row)
+        state.update(step=step,rolling=rolling.state(),hard_bytes=hard_log.offset(),hard_gate=hard_log.gate.state(),seconds=row['seconds'],weights=model.state_dict(),optimizer=opt.state_dict())
+        atomic_save(state,path)
+        atomic_save(state['weights'],folder/'last.pt')
+        with log.open('a') as f:
+            print(metrics_json(row),file=f)
+        counts.zero_()
+        window = 0
+    export(folder)
+    with (folder/'verify.log').open('w') as f:
+        subprocess.run(['bash',str(ROOT.parents[1]/'verify_ctc.sh'),str(folder)],
+                       stdout=f,stderr=subprocess.STDOUT,check=True)
+
+
+if __name__=='__main__':
+    main()
+
+"""
+nohup bash train_f.sh \
+    --fast \
+    --distill \
+    --alpha 0.5 \
+    --temperature 3 \
+    --steps 300000 \
+    --batch 64 \
+    --workers 8 \
+    --lr 0.005 \
+    --warmup 1000 \
+    --online-every 2000 \
+    --hard-rate 0.25 \
+    --seed 1222 \
+    --out outputs/glyphfit/models/hard/qn_b64_300k \
+    > b64_300k.log 2>&1 &
+"""

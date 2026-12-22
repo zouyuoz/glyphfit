@@ -1,0 +1,28 @@
+{
+  "suite": true,
+  "models": [
+    "query-xs",
+    "query-56",
+    "query-xxs",
+    "query-40",
+    "query-nano"
+  ],
+  "model": "query-xs",
+  "distill": true,
+  "teacher": "/home/m314834001/Documents/Codex/2026-12-19/referenced-chatgpt-conversation-this-is-an/outputs/glyphfit/models/small_exp1220_0321/best.pt",
+  "alpha": 0.5,
+  "temperature": 3.0,
+  "steps": 300000,
+  "batch": 512,
+  "workers": 8,
+  "lr": 0.001,
+  "warmup": 5000,
+  "seed": 42,
+  "val_size": 100000,
+  "val_every": 2000,
+  "log_every": 1,
+  "fast": true,
+  "device": "cuda",
+  "out": "outputs/glyphfit/models/tiny/query300k",
+  "export_only": null
+}

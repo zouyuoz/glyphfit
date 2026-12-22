@@ -1,0 +1,6 @@
+model,parameters,step,val_errors,best_step,best_exact,onnx_bytes,status
+query-xs,119626,300000,0,300000,1.0,486236,done
+query-56,92938,300000,0,300000,1.0,379610,done
+query-xxs,61958,300000,1,176000,1.0,255912,done
+query-40,50018,300000,0,300000,1.0,208246,done
+query-nano,33314,300000,0,300000,1.0,141552,done
