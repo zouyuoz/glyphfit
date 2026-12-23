@@ -1,5 +1,6 @@
 """Fresh, conditional training draws. No stored test examples or replay."""
 import random
+from math import gcd
 from functools import lru_cache
 
 import numpy as np
@@ -41,10 +42,21 @@ def quotas(batch, rate):
 
 
 class HardSamples(Samples):
+    kinds = KINDS
+
+    @staticmethod
+    def make_schedules(batch, rate):
+        return [[k for k, n in zip(KINDS, quotas(batch, rate)) for _ in range(n)]]
+
+    def kind_at(self, index):
+        step, slot = divmod(index, len(self.schedule))
+        return self.schedules[step % len(self.schedules)][slot]
+
     def __init__(self, args):
         super().__init__('train', args.batch*args.steps, args.seed, args.distill)
-        self.counts = quotas(args.batch, args.hard_rate)
-        self.schedule = [k for k, n in zip(KINDS, self.counts) for _ in range(n)]
+        self.schedules = self.make_schedules(args.batch, args.hard_rate)
+        self.schedule = self.schedules[0]
+        self.counts = [self.schedule.count(k) for k in self.kinds]
         self.il_j = [w for w in self.words if 'j' in w and any(c in 'il' for c in w[1:3])]
         self.other = [w for w in self.words if 'i' not in w and 'l' not in w
                       and any(c in 'nahdfjt' for c in w[1:3])]
@@ -84,7 +96,7 @@ class HardSamples(Samples):
     def __getitem__(self, index):
         if not 0 <= index < self.count:
             raise IndexError(index)
-        kind = self.schedule[index % len(self.schedule)]
+        kind = self.kind_at(index)
         if kind == 'normal':
             return super().__getitem__(index)
         word, pts, angles, xs = self.params(index, kind)
@@ -99,12 +111,19 @@ class HardSamples(Samples):
 class F2Samples(HardSamples):
     kinds = (*KINDS, 'mm')
 
+    @classmethod
+    def make_schedules(cls, batch, rate):
+        if batch < 1 or rate != .25:
+            raise ValueError('F2 requires a positive batch and hard rate 0.25')
+        # Every fourth slot is hard. Two groups of eight split fractional quotas
+        # for batch 32. Sort within each batch to keep normal samples first.
+        hard = (1, 2, 3, 1, 4, 5, 1, 6, 2, 1, 3, 2, 4, 5, 1, 6)
+        cycle = [k for h in hard for k in (0, 0, 0, h)]
+        return [[cls.kinds[k] for k in sorted(cycle[i % 64] for i in range(start, start+batch))]
+                for start in range(0, batch * (64 // gcd(64, batch)), batch)]
+
     def __init__(self, args):
         super().__init__(args)
-        if args.batch != 64 or args.hard_rate != .25:
-            raise ValueError('F2 uses batch 64 and hard rate 0.25')
-        self.counts = [48, 5, 3, 2, 2, 2, 2]
-        self.schedule = [k for k, n in zip(self.kinds, self.counts) for _ in range(n)]
         self.mm = [w for w in self.words if 'mm' in w]
 
     def params(self, index, kind):

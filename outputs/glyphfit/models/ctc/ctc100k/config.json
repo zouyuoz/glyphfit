@@ -1,0 +1,17 @@
+{
+  "steps": 100000,
+  "batch": 256,
+  "workers": 8,
+  "lr": 0.001,
+  "seed": 42,
+  "height": 100,
+  "width": 120,
+  "val_size": 10000,
+  "val_every": 500,
+  "fast": true,
+  "log_every": 1,
+  "device": "cuda",
+  "out": "outputs/glyphfit/models/ctc/ctc100k",
+  "export_only": null,
+  "init": null
+}

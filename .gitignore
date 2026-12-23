@@ -7,8 +7,8 @@ __pycache__/
 *.zip
 /log_at_terminal*.txt
 /work/*
-!/work/*.py
-!/work/check-resume.sh
+!/work/query300k_eval.py
+!/work/query300k_report.py
 /outputs/**/*
 !/outputs/**/
 !/outputs/*/*.py
@@ -18,6 +18,7 @@ __pycache__/
 !/outputs/*/requirements*.txt
 !/outputs/*/assets/*
 !/outputs/glyphfit/models/README.md
+!/outputs/glyphfit/models/LEGACY.md
 !/outputs/glyphfit/models/small_exp1220_0321/best.pt
 !/outputs/glyphfit/models/tiny/*/summary.csv
 !/outputs/glyphfit/models/tiny/*/query-*/best.pt
@@ -37,3 +38,21 @@ __pycache__/
 /reports/**/*.jsonl
 /reports/**/gallery.html
 /reports/terminal-logs/
+
+# Local training runs are opt-in. Keep the published F/F2 experiments.
+/outputs/glyphfit/models/hard/*/
+!/outputs/glyphfit/models/hard/f2_56_b32_2M/
+!/outputs/glyphfit/models/hard/f2_nano_b64_500k/
+!/outputs/glyphfit/models/hard/qn_b64_*/
+!/outputs/glyphfit/models/hard/query40_*/
+!/outputs/glyphfit/models/ctc/ctc100k/custom.onnx
+!/outputs/glyphfit/models/ctc/ctc100k/charsets.json
+!/outputs/glyphfit/models/ctc/ctc100k/config.json
+!/outputs/glyphfit/models/ctc/ctc100k/best.pt
+!/outputs/glyphfit/models/ctc/ctc100k/probe[0-2].png
+!/outputs/glyphfit/models/ctc/ctc100k/probe[0-2].npz
+!/outputs/glyphfit/models/tiny/query300k/query-xs/probe[0-2].png
+!/outputs/glyphfit/models/tiny/query300k/query-xs/probe[0-2].npz
+!/outputs/glyphfit/models/ctc/ctc100k/README.md
+!/outputs/glyphfit/models/tiny/query300k/query-xs/README.md
+!/outputs/glyphfit/excluded_words.txt

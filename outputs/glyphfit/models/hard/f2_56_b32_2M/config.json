@@ -1,0 +1,27 @@
+{
+  "out": "outputs/glyphfit/models/hard/f2_56_b32_2M",
+  "distill": true,
+  "fast": true,
+  "device": "cuda",
+  "steps": 2000000,
+  "batch": 32,
+  "workers": 8,
+  "seed": 1224,
+  "online_every": 2000,
+  "lr": 0.005,
+  "alpha": 0.5,
+  "temperature": 3.0,
+  "hard_rate": 0.25,
+  "warmup": 1000,
+  "model": "query-56",
+  "mix": {
+    "normal": 24.0,
+    "overlap": 2.5,
+    "il_j": 1.5,
+    "angle": 1.0,
+    "size": 1.0,
+    "other": 1.0,
+    "mm": 1.0
+  },
+  "mix_period": 2
+}

@@ -10,14 +10,21 @@ from hard_samples import F2Samples, overlap
 import train_f as train
 
 def check(root):
+    for batch in (1, 2, 3, 7, 16, 31, 32, 48, 64, 65, 128, 512):
+        schedules = F2Samples.make_schedules(batch, .25)
+        assert all(len(row)==batch for row in schedules)
+        for k, n in zip(F2Samples.kinds, (48,5,3,2,2,2,2)):
+            assert sum(row.count(k) for row in schedules)*64 == n*batch*len(schedules)
     for size in ('xs','xx','40','56','nano'):
         folder = root/size
         args = ['train_f2.py','--fast','--model',size,'--steps','2','--workers','0',
                 '--online-every','1','--out',str(folder)]
+        if size == '56':
+            args.extend(['--batch','32','--distill'])
         with patch.object(sys,'argv',args):
             a = train.arguments(True)
             assert a.model == 'query-'+('xxs' if size=='xx' else size)
-            if size != 'nano':
+            if size not in ('56','nano'):
                 data_batch = torch.randn(2,1,100,120,device='cuda')
                 y = train.build(a.model).cuda()(data_batch)
                 assert y.shape == (2,4,26)
@@ -35,6 +42,8 @@ def check(root):
                     assert (folder/'checkpoint.pt').exists()
             args.append('--resume')
             train.main(True)
+            if size == '56':
+                assert train.F2Samples(a).kind_at(32+26) == 'il_j'
             assert [json.loads(s)['step'] for s in (folder/'progress.jsonl').read_text().splitlines()]==[1,2]
     a.distill=True
     data=F2Samples(a)
@@ -42,7 +51,7 @@ def check(root):
         w,p,d,x=data.params(i*64+62,'mm')
         assert 'mm' in w and w in data.mm and overlap(w,p,d,x)<.30
     def source(i,j):
-        kind=data.schedule[j]
+        kind=data.kind_at(i)
         return i,kind,None if kind=='normal' else data.params(i,kind)[:3]
     log=HardLog(root,a.seed,data.words)
     labels=torch.stack([data[i][1] for i in range(64)])

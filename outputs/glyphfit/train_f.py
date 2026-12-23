@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import time
 
+import numpy as np
 import torch
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
@@ -35,8 +36,8 @@ def arguments(f2=False):
         cli.set_defaults(steps=500000, batch=64, lr=.005)
     a = cli.parse_args()
     if f2:
-        if a.batch != 64 or a.hard_rate != .25:
-            cli.error('F2 requires --batch 64 and --hard-rate 0.25')
+        if a.hard_rate != .25:
+            cli.error('F2 requires --hard-rate 0.25')
         if a.warmup is None:
             a.warmup = min(1000, a.steps//10)
         a.model = 'query-' + ('xxs' if a.model == 'xx' else a.model)
@@ -52,6 +53,14 @@ def arguments(f2=False):
     return a
 
 
+def should_save_best(row, best, window, interval):
+    if best is None:
+        return True
+    def score(metrics):
+        return tuple(metrics[k] if metrics[k] is not None else -1 for k in ('exact','hard_exact'))
+    return window == interval and score(row) >= score(best)
+
+
 def main(f2=False):
     a = arguments(f2)
     experiment = 'F2' if f2 else 'F'
@@ -60,8 +69,13 @@ def main(f2=False):
     torch.set_num_threads(2)
     torch.manual_seed(a.seed)
     data = (F2Samples if f2 else HardSamples)(a)
-    normal = data.counts[0]
+    period = len(data.schedules)
+    slots = np.array([[kinds.index(k) for k in schedule] for schedule in data.schedules])
+    normals = (slots == 0).sum(1).tolist()
     config = dict(vars(a), out=str(a.out), model=model_name, mix=dict(zip(kinds,data.counts)))
+    if period > 1:
+        config['mix'] = {k: float((slots == i).sum()) / period for i,k in enumerate(kinds)}
+        config['mix_period'] = period
     config.pop('resume')
     folder = a.out
     path = folder/'checkpoint.pt'
@@ -95,7 +109,7 @@ def main(f2=False):
                        window=a.online_every, gate=state.get('hard_gate'))
 
     def source(index, slot):
-        kind = data.schedule[slot]
+        kind = data.kind_at(index)
         params = None if kind == 'normal' else data.params(index, kind)[:3]
         return index, kind, params
 
@@ -103,12 +117,17 @@ def main(f2=False):
     log.write_text(''.join(metrics_json(r)+'\n' for r in state['history']))
     start = time.monotonic()-state['seconds']
     # Per-slot totals remain on the GPU until a reporting step.
-    counts = torch.zeros((2,a.batch),dtype=torch.long,device=a.device)
+    counts = torch.zeros((2,period,a.batch),dtype=torch.long,device=a.device)
     window = 0
     print(experiment, model_name,a.device,'after step',state['step'],flush=True)
-    print('Batch',config['mix'],flush=True)
+    print('Batch average',config['mix'],flush=True)
     rolling = RollingCounts(a.online_every, 2, state.get('rolling'), a.device)
-    print(f'Accuracy and errors: rolling {a.online_every} steps', flush=True)
+    recent = RollingCounts(100, 2, state.get('recent'), a.device)
+    if a.resume and 'recent' not in state:
+        # Recover the last available steps from older checkpoints' SMA ring.
+        for i in range(max(0, rolling.seen-min(100, a.online_every)), rolling.seen):
+            recent.add(rolling.rows[i % a.online_every])
+    print(f'Accuracy: last {a.online_every} steps | Err / HardErr: last 100 steps', flush=True)
     for step,(gray,y,*red) in enumerate(batches,state['step']+1):
         phase = (step-a.warmup-1)/max(1,a.steps-a.warmup-1)
         lr = a.lr*(step/a.warmup if step<=a.warmup else .51+.49*math.cos(math.pi*phase))
@@ -130,9 +149,13 @@ def main(f2=False):
             loss = (1-a.alpha)*ce+a.alpha*kd
         wrong = logits.detach().argmax(-1)!=y
         misses = wrong.any(1)
-        rolling.add(torch.stack((misses[:normal].sum(), misses[normal:].sum())))
-        counts[0] += misses
-        counts[1] += wrong.sum(1)
+        phase_index = (step-1) % period
+        normal = normals[phase_index]
+        step_errors = torch.stack((misses[:normal].sum(), misses[normal:].sum()))
+        rolling.add(step_errors)
+        recent.add(step_errors)
+        counts[0,phase_index] += misses
+        counts[1,phase_index] += wrong.sum(1)
         window += 1
         hard_log.record(step, logits, y, source=source, normal=slice(normal))
         loss.backward()
@@ -145,33 +168,38 @@ def main(f2=False):
         row = dict(step=step,lr=lr,loss=loss.item(),ce=ce.item(),
                    kd=kd.item() if kd is not None else None,
                    seconds=round(time.monotonic()-start,2))
-        for prefix,sl in [('',slice(None,normal)),('hard_',slice(normal,None))]:
-            n = window*len(image[sl])
-            errors,chars = int(image[sl].sum()),int(char[sl].sum())
-            for key,value in dict(samples=n,errors=errors,char_errors=chars,
-                                  exact=1-errors/n,char_accuracy=1-chars/(4*n)).items():
-                row[prefix+key] = value
+        def normal_count(length):
+            cycles, tail = divmod(length, period)
+            return cycles*sum(normals) + sum(normals[i % period] for i in range(step-tail, step))
+
+        ordinary = normal_count(window)
+        for prefix,mask,n in [('',slots==0,ordinary),('hard_',slots!=0,window*a.batch-ordinary)]:
+            errors,chars = int(image[mask].sum()),int(char[mask].sum())
+            row.update({prefix+'samples': n, prefix+'errors': errors, prefix+'char_errors': chars,
+                        prefix+'exact': 1-errors/n if n else None,
+                        prefix+'char_accuracy': 1-chars/(4*n) if n else None})
         if step==1 or step%1800==0:
             print('    Step    Normal      Hard   Err HardErr       Loss       LR',flush=True)
-        err, hard_err = rolling.totals()
+        sma_err, sma_hard_err = rolling.totals()
+        err, hard_err = recent.totals()
         span = min(rolling.seen, a.online_every)
-        exact = 1-err/(span*normal)
-        hard_exact = 1-hard_err/(span*(a.batch-normal))
-        print(f"{experiment} {step:6} {exact:9.4%} {hard_exact:9.4%} "
+        n = normal_count(span)
+        h = span*a.batch-n
+        exact = f'{1-sma_err/n:9.4%}' if n else '      n/a'
+        hard_exact = f'{1-sma_hard_err/h:9.4%}' if h else '      n/a'
+        print(f"{experiment} {step:6} {exact} {hard_exact} "
               f"{err:5} {hard_err:7} {row['loss']:.4e} {lr:.2e}",flush=True)
         if not report:
             continue
-        off = normal
-        for kind,n in zip(kinds[1:],data.counts[1:]):
-            row[kind+'_errors'] = int(image[off:off+n].sum())
-            off += n
-        if state['best'] is None or (window==a.online_every and row['exact']>=state['best']['exact']):
+        for i,kind in enumerate(kinds[1:], 1):
+            row[kind+'_errors'] = int(image[slots == i].sum())
+        if should_save_best(row, state['best'], window, a.online_every):
             state['best'] = row
             state['best_weights'] = {k:v.detach().cpu().clone() for k,v in model.state_dict().items()}
             atomic_save(state['best_weights'],folder/'best.pt')
             (folder/'best.json').write_text(metrics_json(row,pretty=True))
         state['history'].append(row)
-        state.update(step=step,rolling=rolling.state(),hard_bytes=hard_log.offset(),hard_gate=hard_log.gate.state(),seconds=row['seconds'],weights=model.state_dict(),optimizer=opt.state_dict())
+        state.update(step=step,rolling=rolling.state(),recent=recent.state(),hard_bytes=hard_log.offset(),hard_gate=hard_log.gate.state(),seconds=row['seconds'],weights=model.state_dict(),optimizer=opt.state_dict())
         atomic_save(state,path)
         atomic_save(state['weights'],folder/'last.pt')
         with log.open('a') as f:
